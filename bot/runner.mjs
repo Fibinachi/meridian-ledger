@@ -141,8 +141,8 @@ async function order(state, symbol, side, notional, refPx, inst) {
       side,
       type: 'limit',
       time_in_force: 'day',
-      qty,
-      limit_price: limit,
+      qty: String(qty),
+      limit_price: String(limit),
     });
     log('order', side, symbol, qty, '@', limit, 'id', id, '-> accepted');
     return true;

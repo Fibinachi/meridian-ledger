@@ -26,10 +26,14 @@ export function roundQty(qty, step, minQty) {
   return String(q);
 }
 
+// The venue decodes qty and limit_price as decimal STRINGS (a JSON number is refused:
+// "decimal: not a decimal string: want a JSON string, got 730.17"). So the formatter
+// returns a fixed-point string on the instrument's own increment, never a Number.
 export function roundPrice(price, step) {
   if (!(price > 0)) return null;
-  const stepNum = Number(step || '0.01');
-  const d = decimalsOf(step || '0.01');
+  const stepStr = step || '0.01';
+  const stepNum = Number(stepStr);
+  const d = decimalsOf(stepStr);
   const n = Math.round(price / stepNum) * stepNum;
-  return Number(n.toFixed(d));
+  return n.toFixed(d);
 }

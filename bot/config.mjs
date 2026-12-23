@@ -35,11 +35,10 @@ export const GROSS = 0.75;
 // At 10 bps a side, churn is the cheapest way to lose a quiet edge.
 export const REBALANCE_BAND = 0.35;
 
-// When in the session to act, in milliseconds before the 21:00Z close. The close print is
-// the split boundary the scorer marks, so the book is moved into place a little before it
-// and then left alone.
-export const REBALANCE_LEAD_MS = 25 * 60 * 1000;
-export const REBALANCE_FALLBACK_MS = 90 * 60 * 1000;
+// How long before the close the book is put in place. The close print is the split boundary
+// the scorer marks, so the orders go in inside this window and then the session is left
+// alone: one rebalance per session is recorded in the state file, not one per poll.
+export const REBALANCE_FALLBACK_MS = 30 * 60 * 1000;
 
 // The race gates, with headroom. An invalid entry ranks below every valid one no matter
 // how good its return was, so fills are cleared early rather than at the deadline.

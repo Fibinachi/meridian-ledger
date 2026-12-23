@@ -13,12 +13,13 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   UNIVERSE, POLL_MS, GROSS, LOOKBACK_DAYS, MIN_WINDOW_FILLS, TAGGED_TARGET,
-  DAY_LOSS_STOP, REBALANCE_BAND, REBALANCE_LEAD_MS, REBALANCE_FALLBACK_MS,
+  DAY_LOSS_STOP, REBALANCE_BAND, REBALANCE_FALLBACK_MS,
 } from './config.mjs';
 import { fetchUniverse } from './market.mjs';
 import { targetWeights, rebalancePlan } from './strategy.mjs';
 import { roundPrice, roundQty } from './ticks.mjs';
 import { getAccount, getPositions, getInstrument, placeOrder, getWindow } from './api.mjs';
+import { sessionClock } from './clock.mjs';
 
 const KEY = process.env.CT_API_KEY;
 const HANDLE = process.env.PREDICTED_AGENT_HANDLE;
@@ -59,25 +60,6 @@ function saveState(state) {
 function nextTag(state) {
   state.seq += 1;
   return `mf1.${COMMIT8}.${state.seq}`;
-}
-
-// The US regular session, in UTC. The race spans five of them, and the split boundary the
-// scorer marks is the daily close, so the book is put in place shortly before 21:00Z
-// (18:00Z on the early close of 24 December). Both edges are needed: an order placed outside
-// the session is refused with session_closed, so "open" has to mean inside 14:30Z-close.
-function sessionClock(nowMs) {
-  const d = new Date(nowMs);
-  const utcDay = d.getUTCDay();
-  const hour = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
-  const y = d.getUTCFullYear(), m = d.getUTCMonth(), day = d.getUTCDate();
-  const early = y === 2026 && m === 11 && day === 24;
-  const holiday = y === 2026 && m === 11 && day === 25;
-  const closeHour = early ? 18.0 : 21.0;
-  const weekday = utcDay >= 1 && utcDay <= 5;
-  const tradingDay = weekday && !holiday;
-  const open = tradingDay && hour >= 14.5 && hour < closeHour;
-  const minutesToClose = (closeHour - hour) * 60;
-  return { open, tradingDay, closeHour, minutesToClose, dayKey: d.toISOString().slice(0, 10) };
 }
 
 async function equityAndPositions() {
@@ -216,7 +198,8 @@ async function clearFillGate(state, g, prices) {
 
 async function cycle() {
   const state = loadState();
-  const clock = sessionClock(Date.now());
+  // FAKE_NOW is a test hook used by the dry-run harness; it never runs in production.
+  const clock = sessionClock(process.env.FAKE_NOW ? Date.parse(process.env.FAKE_NOW) : Date.now());
   const { equity, qty, marks } = await equityAndPositions();
   const g = await gates();
 
@@ -259,7 +242,10 @@ async function cycle() {
     && clock.minutesToClose >= -5;
   const alreadyDone = state.dayKey === clock.dayKey;
 
-  if (inRebalanceWindow && (!alreadyDone || clock.minutesToClose <= REBALANCE_LEAD_MS / 60000)) {
+  // Once per session, not once per poll. A plan that placed orders stamps the day; a plan
+  // that found nothing to do deliberately does not, so the next poll can try again as the
+  // band narrows towards the close.
+  if (inRebalanceWindow && !alreadyDone) {
     state.rebalances = (state.rebalances ?? 0);
     if (!barsBySymbol) {
       try {
@@ -277,6 +263,10 @@ async function cycle() {
       if (!ONCE) setTimeout(cycle, POLL_MS);
       return;
     }
+    // The venue only reports marks for instruments actually held, so a flat account has no
+    // prices at all. The feed's last close fills the gap: without it the planner has nothing
+    // to price a new position against and the book would never open.
+    for (const [s2, px2] of lastPrice) if (!(marks.get(s2) > 0)) marks.set(s2, px2);
     const target = state.halted ? new Map() : targetWeights(barsBySymbol, GROSS, LOOKBACK_DAYS);
     log('target', [...target].map(([s, w]) => `${s}:${(w * 100).toFixed(2)}%`).join(' '));
     const plan = rebalancePlan(target, qty, marks, equity, GROSS);

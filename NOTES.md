@@ -91,7 +91,28 @@ strategy acts once per session, in the 25 minutes before the close, which is the
 boundary the scorer marks. A restart resumes from `live-state.json`: the order counter never
 reuses a tag, and each session is rebalanced at most once.
 
-## 6. Verification
+## 6. Two bugs the dry run found before any money moved
+
+* **A flat account has no marks.** The venue reports a mark only for an instrument actually
+  held, so on the first session the planner had no price to size a new position against and
+  the book would never have opened at all. The feed's last close now fills any symbol the
+  venue has no mark for. Found by forcing the clock into the rebalance window on a flat
+  account, not by reading the code.
+* **"Open" meant "a weekday".** The first clock test treated any weekday hour as a session,
+  so at 05:25Z it reported the market open and would have sent orders into a refusal. It now
+  means strictly inside 14:30Z to the close, with the 24 December early close and the
+  25 December holiday handled. 12 fixed instants are asserted, including both edges of every
+  case.
+
+A third, smaller one: the rebalance guard re-ran on every poll inside the window rather than
+once a session. The band suppressed the extra trades, so it was churn rather than damage, but
+it is one rebalance per session by design and now by code.
+
+## 7. Verification
+
+The session clock is a pure function in `bot/clock.mjs` precisely so it could be asserted
+against 12 fixed instants; a copy of the logic would have proved nothing, which is what the
+first version of that test did.
 
 The allocation and planning functions were cross-checked against an independent Python
 reference written from this file alone, sharing no code: 30 random cases for the weights
